@@ -1,12 +1,35 @@
-# Environment and local runtime files
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual Environment
+.venv/
+env/
+venv/
+ENV/
+
+# Environment variables
 .env
 .env.*
 !.env.example
+
+# Local storage and uploads
+uploads/*
+!uploads/.gitkeep
+
+# Testing and Tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs
 *.log
 
-# Dependencies and build output
-node_modules/
-build/
-dist/
-.dart_tool/
-
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
