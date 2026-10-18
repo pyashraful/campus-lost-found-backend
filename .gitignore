@@ -1,0 +1,12 @@
+# Environment and local runtime files
+.env
+.env.*
+!.env.example
+*.log
+
+# Dependencies and build output
+node_modules/
+build/
+dist/
+.dart_tool/
+
