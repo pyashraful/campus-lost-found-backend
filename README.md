@@ -7,7 +7,7 @@ Backend service for the "Campus Lost & Found" mobile application, built with Fas
 - **Runtime:** Python 3.12
 - **Package Manager & Tooling:** [uv](https://docs.astral.sh/uv/)
 - **Framework:** FastAPI, Pydantic v2, pydantic-settings
-- **Database & ORM:** PostgreSQL 16, SQLAlchemy 2.x (psycopg v3 sync), Alembic
+- **Database & ORM:** PostgreSQL 16, SQLAlchemy 2.x (psycopg v3 sync)
 - **Testing & Quality:** pytest, httpx, ruff
 
 ## Project Structure
@@ -24,12 +24,10 @@ backend/
 │   ├── repositories/    # DB queries
 │   ├── db/              # base.py, session.py
 │   └── dependencies/    # auth, db, role dependencies
-├── alembic/             # database migrations
 ├── docker/              # docker helpers and init scripts
 ├── tests/               # pytest test suite
 ├── uploads/             # local image storage (gitignored)
 ├── pyproject.toml       # project dependencies and tool configs
-├── alembic.ini          # alembic migration configuration
 ├── docker-compose.yml   # PostgreSQL dev container
 ├── .env.example         # example environment variables
 ├── PROGRESS.md          # chunk progression checklist
@@ -57,11 +55,17 @@ uv sync
 docker compose up -d
 ```
 
-### 4. Run Migrations
+### 4. Manual database setup
 
 ```bash
-uv run alembic upgrade head
+# Apply the reference schema to both databases with psql or a GUI:
+psql "$DATABASE_URL" -f docs/schema/schema.sql
+psql "$TEST_DATABASE_URL" -f docs/schema/schema.sql
 ```
+
+The application never creates or migrates tables automatically. See
+`docs/schema/schema.sql` and `docs/schema/changes/` for the source of truth and
+pending manual database changes.
 
 ### 5. Start Development Server
 
