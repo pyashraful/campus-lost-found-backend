@@ -23,6 +23,7 @@
 - Implemented environment-backed settings, sync SQLAlchemy session wiring, standardized errors, CORS-enabled app factory, and `GET /api/v1/health`.
 - Added health/404 tests and DB cleanup fixtures that only truncate existing tables; no schema creation is performed.
 
-## Manual DB steps pending
+## Manual developer steps pending
 
-- None for chunk 0 or chunk 1. Chunk 2 will add the reference schema and its manual application step.
+- [ ] Generate and review the initial migration with `uv run alembic revision --autogenerate -m "create users table"`.
+- [ ] Apply the reviewed migration with `uv run alembic upgrade head`.

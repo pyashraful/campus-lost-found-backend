@@ -1,6 +1,6 @@
 # Backend Build Prompt: Campus Lost & Found (FastAPI + PostgreSQL, uv)
 
-## Version 2: Database schema and migrations are handled MANUALLY by the developer
+## Version 3: Database schema changes use developer-run Alembic migrations
 
 How to use this file:
 
@@ -8,7 +8,7 @@ How to use this file:
 2. Then tell it: **"Do Chunk N"**, or **"Pick the next unfinished chunk and complete it."**
 3. Each chunk is self-contained. The agent finishes one chunk, verifies it, ticks it off in `PROGRESS.md`, and stops.
 
-**What changed from v1:** there is no Alembic and no automatic table creation. The developer creates and changes tables by hand. The agent writes the SQLAlchemy models and a reference `schema.sql`, but **never runs DDL against any database**.
+**Migration policy:** SQLAlchemy models define the intended schema and Alembic generates migration files from model changes. The developer must manually run all Alembic commands and direct SQL/query commands. The application never creates or changes tables at startup.
 
 ---
 
@@ -24,24 +24,20 @@ Backend for "Campus Lost & Found", a mobile app (Flutter client) where students 
 - FastAPI, Pydantic v2, pydantic-settings
 - SQLAlchemy 2.x (typed `Mapped[]` style, **sync** sessions with `psycopg` v3)
 - PostgreSQL 16 (via Docker Compose for local dev)
-- **No Alembic. No migration tool.** Schema is managed manually (see Part A, "Manual database policy").
+- Alembic is the migration tool. Migration commands are always run manually by the developer.
 - Auth: JWT access tokens (PyJWT), password hashing with Argon2id (`pwdlib[argon2]`)
 - Tests: pytest + httpx `TestClient`; lint/format: ruff
 
-### Manual database policy (CRITICAL, read before every chunk)
+### Database and migration policy (CRITICAL, read before every chunk)
 
-The developer creates and modifies all tables manually (psql, pgAdmin, DBeaver, etc.). Therefore the agent MUST:
+The developer controls database changes and query execution. Therefore the agent MUST:
 
 1. **Never** call `Base.metadata.create_all()`, `drop_all()`, or any code that creates, alters, or drops tables/columns/indexes/types, at app startup, in tests, in scripts, or anywhere else.
-2. **Never** add or use Alembic or any migration tool.
-3. **Never** execute DDL (`CREATE/ALTER/DROP`) against any database, even a test one. The agent may run `SELECT` queries and ordinary data writes (INSERT/UPDATE/DELETE of rows) as part of the app and tests.
-4. Treat `docs/schema/schema.sql` as the **source of truth** for the schema. SQLAlchemy models must match it exactly (table names, column names, types, nullability, defaults, constraints).
-5. If a chunk needs a schema change (new column, index, constraint, table):
-   - Do **not** apply it. Write a numbered SQL file `docs/schema/changes/NNN_short_description.sql` (idempotent where possible, e.g. `ADD COLUMN IF NOT EXISTS`).
-   - Update `docs/schema/schema.sql` to the new full state and update the models.
-   - Add an entry under **"Manual DB steps pending"** in `PROGRESS.md` stating the file to run and which chunk needs it.
-   - Finish the code, but mark the chunk as **"done, waiting for manual DB step"** if its tests cannot pass until the developer applies the SQL.
-6. If a required table or column is missing at test time, fail with a clear message such as: `Schema mismatch: apply docs/schema/schema.sql (or pending files in docs/schema/changes/) to the test database.` Do not try to fix it by creating tables.
+2. **Never** run `alembic upgrade`, `alembic downgrade`, `alembic stamp`, or any direct DDL/query against a database. The developer runs these commands manually.
+3. Use Alembic for schema migrations. The developer manually runs `uv run alembic revision --autogenerate -m "..."`, reviews the generated file, and then runs `uv run alembic upgrade head`.
+4. Treat SQLAlchemy models and reviewed Alembic revisions as the source of truth. Keep table names, columns, types, nullability, defaults, and constraints consistent.
+5. If a chunk needs a schema change, update the models and tell the developer exactly which Alembic commands to run. Do not create or apply a separate manual DDL file unless the developer explicitly requests one.
+6. If a required table or column is missing at test time, report that the developer must run the pending Alembic migration. Do not try to fix it by creating tables.
 7. Use plain `VARCHAR` + `CHECK` constraints for status/type fields instead of native Postgres ENUM types, so the developer can change allowed values easily by hand.
 8. Tests clean data with `TRUNCATE ... RESTART IDENTITY CASCADE` (or transaction rollback) on the test database. TRUNCATE removes rows only, which is allowed.
 
@@ -53,17 +49,17 @@ backend/
 │   ├── main.py
 │   ├── core/            # config.py, security.py, errors.py, logging.py
 │   ├── api/v1/          # router.py, endpoints/
-│   ├── models/          # SQLAlchemy models (mirror schema.sql)
+│   ├── models/          # SQLAlchemy models used by Alembic
 │   ├── schemas/         # Pydantic request/response schemas
 │   ├── services/        # business rules, status transitions, permissions
 │   ├── repositories/    # DB queries (keep lightweight)
 │   ├── db/              # base.py, session.py
 │   ├── dependencies/    # auth, db, role dependencies
 │   └── scripts/         # seed.py, check_schema.py, demo_data.py
-├── docs/
-│   └── schema/
-│       ├── schema.sql       # full reference DDL (source of truth)
-│       └── changes/         # NNN_description.sql files for incremental manual changes
+├── alembic/
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/             # reviewed migration revisions
 ├── tests/
 ├── uploads/             # gitignored, local image storage
 ├── pyproject.toml
@@ -85,7 +81,7 @@ backend/
 8. Do not log passwords, tokens, or claim evidence.
 9. Use foreign keys, indexes, and transactions where status changes touch multiple rows. Avoid hard deletes that break claims or audit history.
 10. Out of scope (do NOT build): chat, GPS, AI matching, payments, push notifications, microservices.
-11. Follow the **Manual database policy** above in every chunk.
+11. Follow the **Database and migration policy** above in every chunk.
 
 ### uv command conventions
 
@@ -122,13 +118,13 @@ Never use `pip` directly. Commit `uv.lock`.
 **Do:**
 
 - `uv init backend --app` (or equivalent), set Python 3.12.
-- Add runtime deps: `fastapi`, `uvicorn[standard]`, `sqlalchemy`, `psycopg[binary]`, `pydantic-settings`, `pyjwt`, `pwdlib[argon2]`, `python-multipart`, `email-validator`. (**No alembic.**)
+- Add runtime deps: `fastapi`, `uvicorn[standard]`, `sqlalchemy`, `psycopg[binary]`, `pydantic-settings`, `pyjwt`, `pwdlib[argon2]`, `python-multipart`, `email-validator`, `alembic`.
 - Add dev deps: `pytest`, `httpx`, `ruff`.
-- Create the folder layout above (with `__init__.py` files), including empty `docs/schema/changes/`.
+- Create the folder layout above (with `__init__.py` files), including the Alembic `versions/` directory.
 - `docker-compose.yml` with PostgreSQL 16 (named volume, env-based credentials). It should create two **empty** databases: `lostfound` and `lostfound_test`. No tables are created.
 - `.env.example`: `DATABASE_URL`, `TEST_DATABASE_URL`, `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `CORS_ORIGINS`.
 - `.gitignore` (`.env`, `uploads/`, `.venv/`, `__pycache__/`), ruff and pytest config in `pyproject.toml`.
-- Create `PROGRESS.md` (use the template in Part D, including the "Manual DB steps pending" section) and a `README.md` skeleton with a **"Manual database setup"** section placeholder.
+- Create `PROGRESS.md` (use the template in Part D) and a `README.md` skeleton with a **"Database migrations"** section placeholder.
   **Done when:** `uv sync` works, `docker compose up -d` starts Postgres with two empty databases, `uv run pytest` runs (even with 0 tests), `uv run ruff check .` passes.
 
 ### Chunk 1: Config, DB session, app factory, errors, health check
@@ -137,20 +133,20 @@ Never use `pip` directly. Commit `uv.lock`.
 **Do:**
 
 - `core/config.py` using pydantic-settings (reads `.env`).
-- `db/base.py` (DeclarativeBase with a naming convention matching the constraint names used in `schema.sql`), `db/session.py` (engine, `SessionLocal`, `get_db` dependency). **No table creation anywhere.**
+- `db/base.py` (DeclarativeBase with a naming convention for migration constraint names), `db/session.py` (engine, `SessionLocal`, `get_db` dependency). **No table creation anywhere.**
 - `main.py`: create app, include `/api/v1` router, CORS from config, OpenAPI title/version. No startup hooks that touch the schema.
 - `core/errors.py`: custom exceptions (`NotFoundError`, `ForbiddenError`, `ConflictError`, `ValidationAppError`, `UnauthorizedError`) plus exception handlers returning the standard error JSON (wrap FastAPI validation errors too).
 - `GET /api/v1/health` returns `{"status":"ok","db":"ok"}` (checks DB with `SELECT 1`).
 - `tests/conftest.py`: engine for `TEST_DATABASE_URL`, a `client` fixture overriding `get_db`, and a cleanup fixture that runs `TRUNCATE` on all app tables between tests (skip tables that do not exist yet). It must never create tables.
   **Done when:** health test passes; unknown route and invalid body return the standard error shape.
 
-### Chunk 2: SQLAlchemy models and reference schema SQL (no execution)
+### Chunk 2: SQLAlchemy models and Alembic migration (developer execution)
 
 **Depends on:** 1
-**Goal:** Models and a complete `schema.sql` that the developer will run manually.
+**Goal:** Models and a reviewed Alembic migration that the developer will run manually.
 **Do:**
 
-- Write `docs/schema/schema.sql`: full, readable, commented PostgreSQL DDL for all tables below, using `VARCHAR` + `CHECK` for enums, `TIMESTAMPTZ` for timestamps, explicit constraint and index names, `IF NOT EXISTS` where practical. Include a short header with instructions on how to apply it (psql command and a GUI note) and a matching **drop script comment block** for resetting a dev database.
+- Configure Alembic to import `Base.metadata` and all model modules. Use `compare_type=True` and `compare_server_default=True` for autogeneration.
 - Write SQLAlchemy 2.x models (typed `Mapped[]`) that mirror the SQL exactly:
   - `users` (id, name, email unique, student_id nullable unique, password_hash, role [USER/MODERATOR/ADMIN], account_status [ACTIVE/SUSPENDED], created_at, updated_at)
   - `categories` (id, name unique, is_active), `locations` (id, building, area, is_active)
@@ -161,12 +157,10 @@ Never use `pip` directly. Commit `uv.lock`.
   - `audit_logs` (id, actor_id, action, entity_type, entity_id, reason nullable, created_at)
 - Indexes: report (type, status, moderation_status, category_id, location_id, event_date, created_at); claim (report_id, claimant_id); notification (user_id, is_read).
 - **Partial unique index:** one active (PENDING/APPROVED) claim per (report_id, claimant_id).
-- `updated_at` is maintained by SQLAlchemy `onupdate` (no DB triggers, to keep manual setup simple).
-- `app/scripts/check_schema.py`: **read-only**. Uses SQLAlchemy `inspect()` to compare tables/columns/nullability in the database with the models and prints a clear report (OK, missing table, missing column, type mismatch). Exit code 1 on mismatch.
-- A test `tests/test_schema_matches_models.py` that runs the same comparison against the test DB and fails with the "apply schema.sql" message if mismatched.
-- **Do NOT execute `schema.sql`.**
-- In `PROGRESS.md` under "Manual DB steps pending", add: "Apply `docs/schema/schema.sql` to `lostfound` and `lostfound_test`."
-  **Done when:** models import cleanly, `schema.sql` is complete and reviewed, and (after the developer applies it) `uv run python -m app.scripts.check_schema` reports OK.
+- `updated_at` is maintained by SQLAlchemy `onupdate` where appropriate (no DB triggers).
+- Generate the revision with `uv run alembic revision --autogenerate -m "create initial schema"`, but do not run that command as the agent. The developer reviews and runs it manually.
+- **Do NOT execute migrations or direct DDL/query commands.**
+  **Done when:** models import cleanly, Alembic autogeneration is configured, and the developer has reviewed and run the generated revision with `uv run alembic upgrade head`.
 
 ### Chunk 3: Security core and auth endpoints
 
@@ -190,7 +184,7 @@ Never use `pip` directly. Commit `uv.lock`.
 
 - `PATCH /users/me`: only `name` and optional `student_id`; reject attempts to change role, email, status.
 - `GET /categories`, `GET /locations` (active only).
-- `app/scripts/seed.py`: idempotent **row** seed (INSERT … skip if exists) of ~8 categories (ID Card, Wallet, Phone, Laptop, Keys, Bag, Calculator, Others), ~10 campus locations, and an admin user from env vars. If tables are missing, exit with the "apply schema.sql first" message. It must not create tables.
+- `app/scripts/seed.py`: idempotent **row** seed (INSERT … skip if exists) of ~8 categories (ID Card, Wallet, Phone, Laptop, Keys, Bag, Calculator, Others), ~10 campus locations, and an admin user from env vars. If tables are missing, tell the developer to run the pending Alembic migration. It must not create tables.
   **Tests:** profile update works; privilege escalation rejected (FR-AUTH-08, BR-05).
 
 ### Chunk 5: Reports: create, read, edit
@@ -213,7 +207,7 @@ Never use `pip` directly. Commit `uv.lock`.
 - `GET /reports` with query params: `q` (title + description, case-insensitive `ILIKE`), `type`, `category_id`, `location_id`, `date_from`, `date_to`, `sort` (allowlist: `newest`; optional `oldest`), `limit` (default 20, max 50), `offset`.
 - Default view: status in OPEN/MATCHED and moderation_status != HIDDEN. Add `mine=true` for the current user's reports (any status) and a `status` filter for the owner view.
 - Response: `{items: [...], total, limit, offset}`.
-- Validate filters/sort against allowlists. If you think extra indexes (e.g. a trigram or full-text index) would help, **do not create them**: write a `docs/schema/changes/NNN_*.sql` file and add it to "Manual DB steps pending".
+- Validate filters/sort against allowlists. If extra indexes are needed, add them to the SQLAlchemy model or migration revision and tell the developer to run the migration manually.
   **Tests:** TC-07, TC-18 (empty list, not an error), pagination boundaries, resolved/closed excluded by default (FR-SEARCH-09), hidden never listed publicly.
 
 ### Chunk 7: Image upload
@@ -224,7 +218,7 @@ Never use `pip` directly. Commit `uv.lock`.
 - `StorageService` interface with `LocalStorage` implementation (under `UPLOAD_DIR`), replaceable by S3/Supabase later.
 - `POST /reports/{id}/image` (owner only): accept JPEG/PNG/WebP, max `MAX_UPLOAD_MB`; verify type by magic bytes, not filename; random UUID filename; delete old image on replace.
 - Serve via `GET /media/{key}` with safe path handling (no traversal), or return a URL built from config.
-- `image_url` appears in report schemas. (The `image_key` column already exists in `schema.sql`.)
+- `image_url` appears in report schemas. (The `image_key` column must exist in the SQLAlchemy model and its Alembic migration.)
   **Tests:** TC-16 (unsupported type and oversized rejected), non-owner upload denied, path traversal blocked.
 
 ### Chunk 8: Report status service and transitions
@@ -293,12 +287,12 @@ Never use `pip` directly. Commit `uv.lock`.
 **Depends on:** 3–11
 **Do:**
 
-- Create `tests/ACCEPTANCE.md` mapping **TC-01 … TC-20** to concrete pytest test names. **TC-20 is manual in this version:** "Schema applies to a fresh database." Document the manual steps (create empty DB, run `schema.sql`, run `check_schema`) instead of an automated migration test.
+- Create `tests/ACCEPTANCE.md` mapping **TC-01 … TC-20** to concrete pytest test names. **TC-20 is manual:** "Schema applies to a fresh database." Document the manual steps (create an empty DB, review the generated revision, run `alembic upgrade head`) instead of running migrations from application startup.
 - Add factories/fixtures (`make_user`, `auth_headers`, `make_report`, `make_claim`).
 - Add a full vertical-slice test: register → login → create FOUND report → search finds it → second user claims → owner approves → handover → report RESOLVED and excluded from default list.
 - Add the three critical security tests: unauthorized report edit, unauthorized claim review, private evidence exposure.
 - Coverage via `pytest-cov` (dev dep); aim for 80%+ on `services/`.
-  **Done when:** whole suite passes against a test DB where the developer has applied `schema.sql`.
+  **Done when:** whole suite passes against a test DB where the developer has run the current Alembic migrations.
 
 ### Chunk 14: API contract and Flutter handoff
 
@@ -315,7 +309,7 @@ Never use `pip` directly. Commit `uv.lock`.
 **Depends on:** all
 **Do:**
 
-- `README.md`: prerequisites, `uv sync`, `docker compose up -d`, **manual database setup** (apply `docs/schema/schema.sql`, then any `docs/schema/changes/*.sql` in numeric order, to both `lostfound` and `lostfound_test`), `check_schema`, seed, run, test, troubleshooting.
+- `README.md`: prerequisites, `uv sync`, `docker compose up -d`, **database migrations** (`alembic revision --autogenerate`, review, then `alembic upgrade head`), seed, run, test, troubleshooting.
 - `Dockerfile` for the API (multi-stage, uv-based, non-root user) and an optional `api` service in `docker-compose.yml`. The container must not create tables on startup.
 - `app/scripts/demo_data.py`: sample users (student A, student B, admin), 10–15 realistic reports (e.g. "Black JBL speaker", "Casio fx-991 calculator", "Blue Hydro Flask"), and one claim in each status. Row inserts only.
 - `docs/DEMO_SCRIPT.md`: step-by-step lost-to-recovered walkthrough.
@@ -326,7 +320,7 @@ Never use `pip` directly. Commit `uv.lock`.
 ## PART C: Dependency map (quick reference)
 
 ```
-0 → 1 → 2 → [developer applies schema.sql] → 3 → 4 → 5 ─┬→ 6 ─┐
+0 → 1 → 2 → [developer runs Alembic migration] → 3 → 4 → 5 ─┬→ 6 ─┐
                                                           ├→ 7   ├→ 9 → 10
                                                           ├→ 8 ──┘
                                                           └→ 11
@@ -342,7 +336,7 @@ Chunks that can run in parallel once Chunk 5 is done: 6, 7, 8, 11.
 
 - [ ] 0 Scaffold (uv)
 - [ ] 1 Config / DB / errors / health
-- [ ] 2 Models + schema.sql (no execution)
+- [ ] 2 Models + Alembic migration (developer execution)
 - [ ] 3 Auth
 - [ ] 4 Profile + reference data
 - [ ] 5 Reports CRUD
@@ -357,11 +351,11 @@ Chunks that can run in parallel once Chunk 5 is done: 6, 7, 8, 11.
 - [ ] 14 API docs / Flutter handoff
 - [ ] 15 Docs / Docker / demo
 
-## Manual DB steps pending
+## Manual developer steps pending
 
-(agent adds a line here whenever SQL must be applied by the developer; developer ticks it)
+(agent adds a command here; developer reviews and runs it manually)
 
-- [ ] (after Chunk 2) Apply docs/schema/schema.sql to `lostfound` and `lostfound_test`
+- [ ] (after Chunk 2) Review the generated revision and run `uv run alembic upgrade head`
 
 ## Decisions
 
@@ -370,25 +364,26 @@ Chunks that can run in parallel once Chunk 5 is done: 6, 7, 8, 11.
 
 ---
 
-## PART E: Developer's manual DB workflow (for you, not the agent)
+## PART E: Developer's manual database and migration workflow (for you, not the agent)
 
 1. Start Postgres: `docker compose up -d` (creates empty `lostfound` and `lostfound_test`).
-2. After Chunk 2, review `docs/schema/schema.sql`, then apply it to **both** databases, for example:
+2. After a model change, generate a migration manually:
    ```bash
-   docker compose exec -T db psql -U <user> -d lostfound      < docs/schema/schema.sql
-   docker compose exec -T db psql -U <user> -d lostfound_test < docs/schema/schema.sql
+  uv run alembic revision --autogenerate -m "describe the schema change"
    ```
-   (or paste it into pgAdmin/DBeaver's query window).
-3. Verify: `uv run python -m app.scripts.check_schema`.
-4. Seed reference data: `uv run python -m app.scripts.seed`.
-5. Whenever `PROGRESS.md` lists a new file under "Manual DB steps pending", run that SQL file on both databases, tick it, then tell the agent to continue.
-6. To reset a dev database, use the drop-script block at the top of `schema.sql`, then re-apply it.
+3. Review the generated file in `alembic/versions/`, then apply it manually:
+  ```bash
+  uv run alembic upgrade head
+  ```
+4. Run direct SQL or data queries manually in `psql`, pgAdmin, or DBeaver when needed. The agent must not execute those queries for you.
+5. Seed reference data: `uv run python -m app.scripts.seed` after migrations have been applied.
+6. To reset a development database, use your database tool manually, then run `uv run alembic upgrade head` again.
 
 ---
 
 ## Example instructions to the agent
 
 - "Read this file. Do **Chunk 0** only, then stop."
-- "Do **Chunk 2**. Do not run any SQL; just write the models and `schema.sql`."
-- "I applied the schema. Do **Chunk 3**."
+- "Do **Chunk 2**. Prepare the models and Alembic configuration, but do not run migration or query commands. I will generate, review, and apply the migration manually."
+- "I applied the Alembic migration. Do **Chunk 3**."
 - "Pick the next unchecked chunk whose dependencies are complete, finish it, and update PROGRESS.md."
