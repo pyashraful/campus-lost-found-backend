@@ -17,13 +17,14 @@ backend/
 ├── app/
 │   ├── main.py
 │   ├── core/            # config.py, security.py, errors.py, logging.py
-│   ├── api/v1/          # router.py, endpoints/
-│   ├── models/          # SQLAlchemy models
-│   ├── schemas/         # Pydantic request/response schemas
-│   ├── services/        # business rules, status transitions, permissions
-│   ├── repositories/    # DB queries
+│   ├── api/v1/          # versioned feature modules
+│   │   ├── auth/        # controllers.py, schemas.py, services.py, models.py
+│   │   ├── users/       # controllers.py, schemas.py, services.py, models.py
+│   │   └── health/      # controllers.py, schemas.py, services.py, models.py
+│   ├── models/          # compatibility exports for Alembic metadata
 │   ├── db/              # base.py, session.py
 │   └── dependencies/    # auth, db, role dependencies
+├── alembic/             # reviewed database migration revisions
 ├── docker/              # docker helpers and init scripts
 ├── tests/               # pytest test suite
 ├── uploads/             # local image storage (gitignored)
@@ -33,6 +34,12 @@ backend/
 ├── PROGRESS.md          # chunk progression checklist
 └── README.md
 ```
+
+Each API feature keeps its HTTP controllers, Pydantic schemas, business
+services, and SQLAlchemy models together. Controllers handle transport concerns
+only; services own business logic and database operations. Pydantic models are
+used for request validation and response serialization, while SQLAlchemy models
+remain internal persistence objects.
 
 ## Getting Started
 
@@ -68,6 +75,9 @@ uv run alembic upgrade head
 Alembic compares SQLAlchemy models with the configured PostgreSQL database and
 applies reviewed migration files. The application itself never changes the
 database schema at startup.
+
+To check whether the database matches the current migration head, run
+`uv run alembic check` manually after migrations have been applied.
 
 ### 5. Start Development Server
 
