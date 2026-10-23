@@ -55,17 +55,19 @@ uv sync
 docker compose up -d
 ```
 
-### 4. Manual database setup
+### 4. Database setup and migrations
 
 ```bash
-# Apply the reference schema to both databases with psql or a GUI:
-psql "$DATABASE_URL" -f docs/schema/schema.sql
-psql "$TEST_DATABASE_URL" -f docs/schema/schema.sql
+# Create a migration from model changes:
+uv run alembic revision --autogenerate -m "describe the change"
+
+# Review the generated file, then apply migrations:
+uv run alembic upgrade head
 ```
 
-The application never creates or migrates tables automatically. See
-`docs/schema/schema.sql` and `docs/schema/changes/` for the source of truth and
-pending manual database changes.
+Alembic compares SQLAlchemy models with the configured PostgreSQL database and
+applies reviewed migration files. The application itself never changes the
+database schema at startup.
 
 ### 5. Start Development Server
 
