@@ -48,14 +48,14 @@ backend/
 ├── app/
 │   ├── main.py
 │   ├── core/            # config.py, security.py, errors.py, logging.py
-│   ├── api/v1/          # router.py, endpoints/
-│   ├── models/          # SQLAlchemy models used by Alembic
-│   ├── schemas/         # Pydantic request/response schemas
-│   ├── services/        # business rules, status transitions, permissions
-│   ├── repositories/    # DB queries (keep lightweight)
+│   ├── api/v1/          # versioned feature modules
+│   │   ├── auth/        # controllers.py, schemas.py, services.py, models.py
+│   │   ├── users/       # controllers.py, schemas.py, services.py, models.py
+│   │   └── health/      # controllers.py, schemas.py, services.py, models.py
+│   ├── models/          # compatibility exports for Alembic metadata
 │   ├── db/              # base.py, session.py
 │   ├── dependencies/    # auth, db, role dependencies
-│   └── scripts/         # seed.py, check_schema.py, demo_data.py
+│   └── scripts/         # seed.py, demo_data.py
 ├── alembic/
 │   ├── env.py
 │   ├── script.py.mako
@@ -73,7 +73,7 @@ backend/
 
 1. Route handlers stay thin. Business rules and permission checks live in `services/`.
 2. **All authorization is enforced on the backend.** Never trust client-supplied role, owner id, or status.
-3. Never return ORM objects directly. Always use response schemas. Public schemas must never include password hashes, private claim evidence, student ID, or internal fields.
+3. Keep controllers, Pydantic schemas, services, and SQLAlchemy models separate. Never return ORM objects directly; use response schemas with `ConfigDict(from_attributes=True)`. Public schemas must never include password hashes, private claim evidence, student ID, or internal fields.
 4. Keep **three separate status fields**: report `status` (OPEN, MATCHED, RESOLVED, CLOSED), claim `status` (PENDING, APPROVED, REJECTED, WITHDRAWN), report `moderation_status` (NORMAL, FLAGGED, HIDDEN). Allowed transitions are enforced in `services/`.
 5. Claim approval is not proof of handover. Resolving a report requires a separate valid resolution action.
 6. API prefix `/api/v1`. Consistent error format: `{"error": {"code": "...", "message": "...", "details": null}}`.
@@ -89,7 +89,7 @@ backend/
 uv run pytest                                  # run tests
 uv run ruff check . && uv run ruff format .
 uv run uvicorn app.main:app --reload
-uv run python -m app.scripts.check_schema      # read-only schema vs models check
+uv run alembic check                           # compare database with migration head
 uv run python -m app.scripts.seed              # insert seed rows (tables must exist)
 uv add <pkg>        # runtime dependency
 uv add --dev <pkg>  # dev dependency
@@ -102,7 +102,7 @@ Never use `pip` directly. Commit `uv.lock`.
 1. Read `PROGRESS.md`. Confirm all dependencies of your chunk are ticked. If not, say so and stop.
 2. Implement **only** your chunk. Do not start other chunks or refactor unrelated code.
 3. Run the chunk's verification commands. Fix failures before finishing (but never by creating tables).
-4. If the tables your chunk needs are not in the database yet, stop and tell the developer exactly which SQL file to apply.
+4. If the tables your chunk needs are not in the database yet, stop and tell the developer exactly which Alembic commands to run.
 5. Tick the chunk in `PROGRESS.md` and add a 2–3 line note (what was built, decisions, open issues, any pending manual DB steps).
 6. Reply with: files created/changed, how to verify, any SQL the developer must run, and anything the next chunk must know.
 7. If requirements are ambiguous, choose the simplest reasonable option, state it in `PROGRESS.md`, and continue. Do not block.

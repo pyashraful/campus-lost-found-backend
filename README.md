@@ -17,13 +17,14 @@ backend/
 ├── app/
 │   ├── main.py
 │   ├── core/            # config.py, security.py, errors.py, logging.py
-│   ├── api/v1/          # router.py, endpoints/
-│   ├── models/          # SQLAlchemy models
-│   ├── schemas/         # Pydantic request/response schemas
-│   ├── services/        # business rules, status transitions, permissions
-│   ├── repositories/    # DB queries
+│   ├── api/v1/          # versioned feature modules
+│   │   ├── auth/        # controllers.py, schemas.py, services.py, models.py
+│   │   ├── users/       # controllers.py, schemas.py, services.py, models.py
+│   │   └── health/      # controllers.py, schemas.py, services.py, models.py
+│   ├── models/          # compatibility exports for Alembic metadata
 │   ├── db/              # base.py, session.py
 │   └── dependencies/    # auth, db, role dependencies
+├── alembic/             # reviewed database migration revisions
 ├── docker/              # docker helpers and init scripts
 ├── tests/               # pytest test suite
 ├── uploads/             # local image storage (gitignored)
@@ -33,6 +34,12 @@ backend/
 ├── PROGRESS.md          # chunk progression checklist
 └── README.md
 ```
+
+Each API feature keeps its HTTP controllers, Pydantic schemas, business
+services, and SQLAlchemy models together. Controllers handle transport concerns
+only; services own business logic and database operations. Pydantic models are
+used for request validation and response serialization, while SQLAlchemy models
+remain internal persistence objects.
 
 ## Getting Started
 
@@ -69,6 +76,9 @@ Alembic compares SQLAlchemy models with the configured PostgreSQL database and
 applies reviewed migration files. The application itself never changes the
 database schema at startup.
 
+To check whether the database matches the current migration head, run
+`uv run alembic check` manually after migrations have been applied.
+
 ### 5. Start Development Server
 
 ```bash
@@ -82,3 +92,18 @@ uv run pytest
 uv run ruff check .
 uv run ruff format . --check
 ```
+
+### 7. Continuous Integration
+
+The [backend workflow](./.github/workflows/backend.yml) runs for pushes and
+pull requests that change the backend. It:
+
+1. Starts a PostgreSQL 16 service for the test suite.
+2. Installs Python 3.12 and the locked dependencies with `uv`.
+3. Checks formatting and runs Ruff.
+4. Runs the pytest suite against the PostgreSQL service.
+5. Compiles the application and imports the FastAPI app as a build smoke check.
+
+The build check compiles and imports the service because this project is an
+application (`package = false` in `pyproject.toml`) rather than a distributable
+Python package.
