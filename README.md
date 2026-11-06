@@ -79,6 +79,17 @@ database schema at startup.
 To check whether the database matches the current migration head, run
 `uv run alembic check` manually after migrations have been applied.
 
+The current model metadata covers users, reference data, reports, claims,
+notifications, flags, and audit logs. After reviewing the model changes, create
+and apply the initial revision:
+
+```bash
+uv run alembic revision --autogenerate -m "create initial schema"
+uv run alembic upgrade head
+```
+
+The application does not create tables at startup.
+
 ### 5. Start Development Server
 
 ```bash
