@@ -1,10 +1,10 @@
 # Progress
 - [x] 0 Scaffold (uv)
 - [x] 1 Config / DB / errors / health
-- [ ] 2 Models + migration
-- [ ] 3 Auth
-- [ ] 4 Profile + reference data
-- [ ] 5 Reports CRUD
+- [x] 2 Models + migration
+- [x] 3 Auth
+- [x] 4 Profile + reference data
+- [x] 5 Reports CRUD
 - [ ] 6 Search / filter / pagination
 - [ ] 7 Image upload
 - [ ] 8 Status transitions
@@ -27,3 +27,7 @@
 
 - [ ] Generate and review the initial migration with `uv run alembic revision --autogenerate -m "create users table"`.
 - [ ] Apply the reviewed migration with `uv run alembic upgrade head`.
+
+Chunks 2-5 are implemented on `feature/chunks-2-3-4-5`. The initial Alembic
+revision still requires developer review and manual execution against the
+configured database.

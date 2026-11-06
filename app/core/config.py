@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     max_upload_mb: int = Field(default=5, gt=0)
     cors_origins: list[str] = Field(default_factory=list)
+    admin_email: str = "admin@example.com"
+    admin_password: str = "ChangeMe123"
+    admin_name: str = "Campus Administrator"
 
 
 @lru_cache
