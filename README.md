@@ -79,17 +79,6 @@ database schema at startup.
 To check whether the database matches the current migration head, run
 `uv run alembic check` manually after migrations have been applied.
 
-The current model metadata covers users, reference data, reports, claims,
-notifications, flags, and audit logs. After reviewing the model changes, create
-and apply the initial revision:
-
-```bash
-uv run alembic revision --autogenerate -m "create initial schema"
-uv run alembic upgrade head
-```
-
-The application does not create tables at startup.
-
 ### 5. Start Development Server
 
 ```bash
@@ -103,18 +92,3 @@ uv run pytest
 uv run ruff check .
 uv run ruff format . --check
 ```
-
-### 7. Continuous Integration
-
-The [backend workflow](./.github/workflows/backend.yml) runs for pushes and
-pull requests that change the backend. It:
-
-1. Starts a PostgreSQL 16 service for the test suite.
-2. Installs Python 3.12 and the locked dependencies with `uv`.
-3. Checks formatting and runs Ruff.
-4. Runs the pytest suite against the PostgreSQL service.
-5. Compiles the application and imports the FastAPI app as a build smoke check.
-
-The build check compiles and imports the service because this project is an
-application (`package = false` in `pyproject.toml`) rather than a distributable
-Python package.
