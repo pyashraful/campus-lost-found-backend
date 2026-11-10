@@ -92,3 +92,7 @@ uv run pytest
 uv run ruff check .
 uv run ruff format . --check
 ```
+
+## Documentation
+
+- [Design document](docs/DESIGN.md): architecture, data model, workflows, API, security, known gaps
