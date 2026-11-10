@@ -1,0 +1,138 @@
+# CI: Level 2 of docs/CICD_LEARNING.md
+#
+# Runs on every pull request and every push to main.
+#   lint        -> ruff format + ruff check
+#   migrations  -> apply every Alembic revision to an EMPTY Postgres, then
+#                  check the SQLAlchemy models match the migrations
+#   test        -> pytest (with coverage) against a migrated Postgres
+#   audit       -> known-vulnerability scan of locked runtime dependencies
+#
+# The databases here are throwaway service containers that exist only for
+# this run. No real database is ever touched by CI.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to the same branch cancels the older, still-running run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgresql+psycopg://lostfound:lostfound_secret@localhost:5432/lostfound_test
+  TEST_DATABASE_URL: postgresql+psycopg://lostfound:lostfound_secret@localhost:5432/lostfound_test
+  SECRET_KEY: ci-only-not-a-secret
+  UPLOAD_DIR: /tmp/uploads
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked --dev
+      - name: Check formatting
+        run: uv run ruff format . --check
+      - name: Lint
+        run: uv run ruff check .
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lostfound
+          POSTGRES_PASSWORD: lostfound_secret
+          POSTGRES_DB: lostfound_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U lostfound -d lostfound_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked --dev
+      - name: Apply all migrations to an empty database (TC-20)
+        run: uv run alembic upgrade head
+      - name: Check models match migrations
+        run: uv run alembic check
+      # A downgrade/upgrade round-trip check (alembic downgrade base && alembic
+      # upgrade head) is left out for now: the initial revision creates native
+      # Postgres ENUM types but its downgrade() never drops them, so upgrading
+      # again fails with "type ... already exists". Add the check back once the
+      # downgrade drops those types (or the columns move to VARCHAR + CHECK).
+
+  test:
+    name: test
+    needs: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lostfound
+          POSTGRES_PASSWORD: lostfound_secret
+          POSTGRES_DB: lostfound_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U lostfound -d lostfound_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked --dev
+      - name: Create upload directory
+        run: mkdir -p "$UPLOAD_DIR"
+      - name: Create tables in the test database
+        run: uv run alembic upgrade head
+      - name: Run tests with coverage
+        run: uv run --with pytest-cov pytest --cov=app --cov-report=term --cov-report=xml
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Export locked runtime dependencies
+        run: uv export --locked --no-dev --no-hashes -o requirements.txt
+      - name: Scan for known vulnerabilities
+        # uv export already pins every transitive dependency, so pip-audit
+        # can skip resolving them in a temporary venv.
+        run: uvx pip-audit -r requirements.txt --disable-pip --no-deps
+        # Warn on pull requests, fail on main.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}

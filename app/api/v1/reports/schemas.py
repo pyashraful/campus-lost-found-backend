@@ -3,6 +3,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.v1.reports.models import (
+    ClaimStatus,
     CustodyType,
     ModerationStatus,
     ReportStatus,
@@ -34,6 +35,52 @@ class ReportUpdate(BaseModel):
     location_id: int | None = None
     event_date: date | None = None
     custody_type: CustodyType | None = None
+
+
+class ReportStatusUpdate(BaseModel):
+    status: ReportStatus
+
+
+class ReportListResponse(BaseModel):
+    items: list["ReportPublic"]
+    total: int
+    page: int
+    page_size: int
+
+
+class ClaimCreate(BaseModel):
+    evidence_text: str = Field(min_length=1, max_length=5000)
+
+
+class ClaimReview(BaseModel):
+    status: ClaimStatus
+    review_note: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("status")
+    @classmethod
+    def status_must_be_reviewable(cls, value: ClaimStatus) -> ClaimStatus:
+        if value not in {ClaimStatus.APPROVED, ClaimStatus.REJECTED}:
+            raise ValueError("Claim status must be APPROVED or REJECTED")
+        return value
+
+
+class ClaimResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    report_id: int
+    claimant_id: int
+    evidence_text: str
+    status: ClaimStatus
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+    review_note: str | None
+    created_at: datetime
+
+
+class HandoverRequest(BaseModel):
+    custody_type: CustodyType
+    claim_id: int
 
 
 class CategoryBrief(BaseModel):
