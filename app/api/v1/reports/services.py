@@ -3,6 +3,12 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.api.v1.notifications.services import (
+    notify_claim_approved,
+    notify_claim_rejected,
+    notify_claim_submitted,
+    notify_report_resolved,
+)
 from app.api.v1.reports.models import (
     Category,
     Claim,
@@ -158,6 +164,13 @@ def transition_report_status(
     report.resolved_at = (
         datetime.now(UTC) if new_status == ReportStatus.RESOLVED else None
     )
+    if new_status == ReportStatus.RESOLVED:
+        approved_claimant_id = db.scalar(
+            select(Claim.claimant_id).where(
+                Claim.report_id == report.id, Claim.status == ClaimStatus.APPROVED
+            )
+        )
+        notify_report_resolved(db, report, approved_claimant_id)
     db.commit()
     db.refresh(report)
     return report
@@ -187,6 +200,7 @@ def create_claim(
         evidence_text=request.evidence_text,
     )
     db.add(claim)
+    notify_claim_submitted(db, report)
     db.commit()
     db.refresh(claim)
     return claim
@@ -213,7 +227,17 @@ def review_claim(
     claim.reviewed_by = reviewer.id
     claim.reviewed_at = datetime.now(UTC)
     claim.review_note = request.review_note
+    report = claim.report
     if request.status == ClaimStatus.APPROVED:
+        auto_rejected_claimant_ids = list(
+            db.scalars(
+                select(Claim.claimant_id).where(
+                    Claim.report_id == claim.report_id,
+                    Claim.id != claim.id,
+                    Claim.status == ClaimStatus.PENDING,
+                )
+            )
+        )
         db.execute(
             update(Claim)
             .where(
@@ -228,7 +252,12 @@ def review_claim(
                 review_note="Another claim was approved",
             )
         )
-        claim.report.status = ReportStatus.MATCHED
+        report.status = ReportStatus.MATCHED
+        notify_claim_approved(db, report, claim.claimant_id)
+        for claimant_id in auto_rejected_claimant_ids:
+            notify_claim_rejected(db, report, claimant_id)
+    else:
+        notify_claim_rejected(db, report, claim.claimant_id)
     db.commit()
     db.refresh(claim)
     return claim
@@ -250,6 +279,7 @@ def handover_report(
     report.custody_type = request.custody_type
     report.status = ReportStatus.RESOLVED
     report.resolved_at = datetime.now(UTC)
+    notify_report_resolved(db, report, claim.claimant_id)
     db.commit()
     db.refresh(report)
     return report
