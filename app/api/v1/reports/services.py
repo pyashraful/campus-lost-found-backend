@@ -102,8 +102,13 @@ def list_reports(
     query: str | None,
     page: int,
     page_size: int,
+    reporter_id: int | None = None,
 ) -> tuple[list[ItemReport], int]:
-    filters = [ItemReport.moderation_status != ModerationStatus.HIDDEN]
+    if reporter_id is not None:
+        # "My reports": the owner still sees their own hidden reports.
+        filters = [ItemReport.reporter_id == reporter_id]
+    else:
+        filters = [ItemReport.moderation_status != ModerationStatus.HIDDEN]
     if report_type is not None:
         filters.append(ItemReport.type == report_type)
     if category_id is not None:
@@ -112,6 +117,10 @@ def list_reports(
         filters.append(ItemReport.location_id == location_id)
     if status is not None:
         filters.append(ItemReport.status == status)
+    elif reporter_id is None:
+        # CLOSED means the owner/staff took the report down; keep it out of the
+        # public feed unless it is asked for explicitly.
+        filters.append(ItemReport.status != ReportStatus.CLOSED)
     if query:
         search = f"%{query.strip()}%"
         filters.append(
@@ -201,6 +210,31 @@ def create_claim(
     )
     db.add(claim)
     notify_claim_submitted(db, report)
+    db.commit()
+    db.refresh(claim)
+    return claim
+
+
+def list_my_claims(db: Session, user: User) -> list[Claim]:
+    return list(
+        db.scalars(
+            select(Claim)
+            .where(
+                Claim.claimant_id == user.id,
+                Claim.status != ClaimStatus.WITHDRAWN,
+            )
+            .order_by(Claim.created_at.desc())
+        )
+    )
+
+
+def withdraw_claim(db: Session, claim: Claim, user: User) -> Claim:
+    if claim.claimant_id != user.id:
+        # Do not reveal that someone else's claim exists.
+        raise NotFoundError("Claim not found")
+    if claim.status != ClaimStatus.PENDING:
+        raise ValidationAppError("Only pending claims can be withdrawn")
+    claim.status = ClaimStatus.WITHDRAWN
     db.commit()
     db.refresh(claim)
     return claim

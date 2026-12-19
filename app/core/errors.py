@@ -62,10 +62,17 @@ async def http_error_handler(_: Request, exc: StarletteHTTPException) -> JSONRes
 async def validation_error_handler(
     _: Request, exc: RequestValidationError
 ) -> JSONResponse:
+    # Keep only JSON-safe fields. Pydantic's raw errors carry the exception
+    # object (`ctx`) and the submitted value (`input`, which can be a
+    # password), neither of which belongs in a response.
+    details = [
+        {"loc": list(err["loc"]), "msg": err["msg"], "type": err["type"]}
+        for err in exc.errors()
+    ]
     return error_response(
         "VALIDATION_ERROR",
         "Request validation failed",
-        exc.errors(),
+        details,
         422,
     )
 

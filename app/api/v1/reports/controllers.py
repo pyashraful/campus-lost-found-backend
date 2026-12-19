@@ -31,7 +31,7 @@ from app.api.v1.reports.services import (
 )
 from app.api.v1.users.models import User
 from app.core.config import settings
-from app.core.errors import ForbiddenError, ValidationAppError
+from app.core.errors import ForbiddenError, UnauthorizedError, ValidationAppError
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user, get_optional_current_user
 
@@ -82,10 +82,14 @@ def list_all(
     location_id: int | None = None,
     report_status: ReportStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
+    mine: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if mine and current_user is None:
+        raise UnauthorizedError("Authentication required")
     reports, total = list_reports(
         db,
         report_type=report_type,
@@ -95,6 +99,7 @@ def list_all(
         query=q,
         page=page,
         page_size=page_size,
+        reporter_id=current_user.id if mine and current_user else None,
     )
     return {
         "items": [report_payload(report) for report in reports],

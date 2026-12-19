@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,7 +23,9 @@ class ReportCreate(BaseModel):
     @field_validator("event_date")
     @classmethod
     def event_date_not_future(cls, value: date) -> date:
-        if value > date.today():
+        # One day of slack: a client ahead of the server's clock (timezone)
+        # can legitimately send "today" as tomorrow's date here.
+        if value > date.today() + timedelta(days=1):
             raise ValueError("event_date cannot be in the future")
         return value
 
@@ -116,3 +118,9 @@ class ReportOwner(ReportPublic):
     moderation_status: ModerationStatus
     custody_type: CustodyType | None
     claim_count: int
+
+
+class MyClaimResponse(ClaimResponse):
+    """A claim the signed-in user filed, with the report it was filed on."""
+
+    report: ReportPublic
