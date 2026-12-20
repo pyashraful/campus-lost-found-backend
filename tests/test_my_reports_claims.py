@@ -183,3 +183,17 @@ def test_validation_errors_are_json_and_do_not_echo_input(api_client) -> None:
     assert body["code"] == "VALIDATION_ERROR"
     assert body["details"][0]["loc"] == ["body", "password"]
     assert "alllettersnonumber" not in response.text
+
+
+def test_reports_flag_which_ones_are_mine(client, db_session, ids) -> None:
+    owner = make_user(client, "Owner")
+    other = make_user(client, "Other")
+    make_report(client, owner, ids)
+    mine = client.get(f"{API}/reports", headers=owner).json()["items"][0]
+    theirs = client.get(f"{API}/reports", headers=other).json()["items"][0]
+    anonymous = client.get(f"{API}/reports").json()["items"][0]
+    assert mine["is_mine"] is True
+    assert theirs["is_mine"] is False
+    assert anonymous["is_mine"] is False
+    detail = client.get(f"{API}/reports/{mine['id']}", headers=owner).json()
+    assert detail["is_mine"] is True

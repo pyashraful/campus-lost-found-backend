@@ -40,7 +40,7 @@ from app.dependencies.auth import get_current_user, get_optional_current_user
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
-def report_payload(report: ItemReport) -> dict:
+def report_payload(report: ItemReport, viewer_id: int | None = None) -> dict:
     return {
         "id": report.id,
         "type": report.type,
@@ -53,11 +53,12 @@ def report_payload(report: ItemReport) -> dict:
         "image_url": f"/media/{report.image_key}" if report.image_key else None,
         "created_at": report.created_at,
         "reporter_display_name": report.reporter.name,
+        "is_mine": viewer_id is not None and report.reporter_id == viewer_id,
     }
 
 
-def owner_payload(report: ItemReport) -> dict:
-    payload = report_payload(report)
+def owner_payload(report: ItemReport, viewer_id: int | None = None) -> dict:
+    payload = report_payload(report, viewer_id)
     payload.update(
         {
             "moderation_status": report.moderation_status,
@@ -74,7 +75,7 @@ def create(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    return owner_payload(create_report(db, current_user, request))
+    return owner_payload(create_report(db, current_user, request), current_user.id)
 
 
 @router.get("", response_model=ReportListResponse)
@@ -104,7 +105,10 @@ def list_all(
         reporter_id=current_user.id if mine and current_user else None,
     )
     return {
-        "items": [report_payload(report) for report in reports],
+        "items": [
+            report_payload(report, current_user.id if current_user else None)
+            for report in reports
+        ],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -123,7 +127,10 @@ def get_one(
         "MODERATOR",
         "ADMIN",
     }
-    return owner_payload(report) if is_owner or is_staff else report_payload(report)
+    viewer_id = current_user.id if current_user else None
+    if is_owner or is_staff:
+        return owner_payload(report, viewer_id)
+    return report_payload(report, viewer_id)
 
 
 @router.patch("/{report_id}", response_model=ReportOwner)
@@ -134,7 +141,9 @@ def update(
     db: Session = Depends(get_db),
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
-    return owner_payload(update_report(db, report, current_user, request))
+    return owner_payload(
+        update_report(db, report, current_user, request), current_user.id
+    )
 
 
 @router.patch("/{report_id}/status", response_model=ReportOwner)
@@ -146,7 +155,8 @@ def change_status(
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
     return owner_payload(
-        transition_report_status(db, report, current_user, request.status)
+        transition_report_status(db, report, current_user, request.status),
+        current_user.id,
     )
 
 
@@ -201,7 +211,7 @@ def upload_image(
     if report.image_key:
         old_image = upload_dir / Path(report.image_key).name
         old_image.unlink(missing_ok=True)
-    return owner_payload(attach_image(db, report, image_key))
+    return owner_payload(attach_image(db, report, image_key), current_user.id)
 
 
 @router.post(
@@ -258,4 +268,6 @@ def handover(
     db: Session = Depends(get_db),
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
-    return owner_payload(handover_report(db, report, current_user, request))
+    return owner_payload(
+        handover_report(db, report, current_user, request), current_user.id
+    )

@@ -118,6 +118,8 @@ class ReportPublic(BaseModel):
     image_url: str | None = None
     created_at: datetime
     reporter_display_name: str
+    # True when the signed-in viewer posted this report (never exposes ids).
+    is_mine: bool = False
 
 
 class ReportOwner(ReportPublic):
