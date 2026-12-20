@@ -80,6 +80,12 @@ class ClaimResponse(BaseModel):
     created_at: datetime
 
 
+class ClaimDetail(ClaimResponse):
+    """A claim as the report owner or staff sees it, with who filed it."""
+
+    claimant_name: str
+
+
 class HandoverRequest(BaseModel):
     custody_type: CustodyType
     claim_id: int

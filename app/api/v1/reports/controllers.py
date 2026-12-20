@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.reports.models import ItemReport, ReportStatus, ReportType
 from app.api.v1.reports.schemas import (
     ClaimCreate,
+    ClaimDetail,
     ClaimResponse,
     ClaimReview,
     HandoverRequest,
@@ -21,6 +22,7 @@ from app.api.v1.reports.services import (
     attach_image,
     create_claim,
     create_report,
+    flag_report,
     get_claim,
     get_report_for_user,
     handover_report,
@@ -148,6 +150,15 @@ def change_status(
     )
 
 
+@router.post("/{report_id}/flag", status_code=status.HTTP_204_NO_CONTENT)
+def flag(
+    report_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    flag_report(db, get_report_for_user(db, report_id, current_user), current_user)
+
+
 @router.post("/{report_id}/image", response_model=ReportOwner)
 def upload_image(
     report_id: int,
@@ -208,7 +219,7 @@ def claim_report(
     return create_claim(db, report, current_user, request)
 
 
-@router.get("/{report_id}/claims", response_model=list[ClaimResponse])
+@router.get("/{report_id}/claims", response_model=list[ClaimDetail])
 def list_claims(
     report_id: int,
     current_user: User = Depends(get_current_user),
@@ -220,7 +231,13 @@ def list_claims(
         "ADMIN",
     }:
         raise ForbiddenError("Only the report owner or staff can view claims")
-    return list(report.claims)
+    return [
+        {
+            **ClaimResponse.model_validate(claim).model_dump(),
+            "claimant_name": claim.claimant.name,
+        }
+        for claim in report.claims
+    ]
 
 
 @router.patch("/claims/{claim_id}", response_model=ClaimResponse)

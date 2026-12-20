@@ -52,25 +52,26 @@ def notify_claim_submitted(db: Session, report: ItemReport) -> None:
     )
 
 
-def notify_claim_approved(db: Session, report: ItemReport, claimant_id: int) -> None:
-    notify(
-        db,
-        claimant_id,
-        NotificationType.CLAIM_APPROVED,
-        f"Your claim on {_title(report)} was approved. "
-        "Arrange the handover with the reporter.",
-        report.id,
+def notify_claim_approved(
+    db: Session, report: ItemReport, claimant_id: int, note: str | None = None
+) -> None:
+    message = f"Your claim on {_title(report)} was approved. "
+    # The reviewer's pickup note is written for the claimant, so it belongs here.
+    message += (
+        f"Pickup: {note.strip()}"
+        if note and note.strip()
+        else "Arrange the handover with the reporter."
     )
+    notify(db, claimant_id, NotificationType.CLAIM_APPROVED, message, report.id)
 
 
-def notify_claim_rejected(db: Session, report: ItemReport, claimant_id: int) -> None:
-    notify(
-        db,
-        claimant_id,
-        NotificationType.CLAIM_REJECTED,
-        f"Your claim on {_title(report)} was not approved.",
-        report.id,
-    )
+def notify_claim_rejected(
+    db: Session, report: ItemReport, claimant_id: int, note: str | None = None
+) -> None:
+    message = f"Your claim on {_title(report)} was not approved."
+    if note and note.strip():
+        message += f" Reason: {note.strip()}"
+    notify(db, claimant_id, NotificationType.CLAIM_REJECTED, message, report.id)
 
 
 def notify_report_resolved(

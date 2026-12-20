@@ -185,6 +185,19 @@ def transition_report_status(
     return report
 
 
+def flag_report(db: Session, report: ItemReport, user: User) -> ItemReport:
+    if report.reporter_id == user.id:
+        raise ValidationAppError("You cannot report your own report")
+    if report.moderation_status == ModerationStatus.APPROVED:
+        # Staff already reviewed and cleared it; do not re-queue it.
+        return report
+    if report.moderation_status != ModerationStatus.HIDDEN:
+        report.moderation_status = ModerationStatus.FLAGGED
+        db.commit()
+        db.refresh(report)
+    return report
+
+
 def create_claim(
     db: Session, report: ItemReport, claimant: User, request: ClaimCreate
 ) -> Claim:
@@ -287,11 +300,11 @@ def review_claim(
             )
         )
         report.status = ReportStatus.MATCHED
-        notify_claim_approved(db, report, claim.claimant_id)
+        notify_claim_approved(db, report, claim.claimant_id, request.review_note)
         for claimant_id in auto_rejected_claimant_ids:
             notify_claim_rejected(db, report, claimant_id)
     else:
-        notify_claim_rejected(db, report, claim.claimant_id)
+        notify_claim_rejected(db, report, claim.claimant_id, request.review_note)
     db.commit()
     db.refresh(claim)
     return claim
