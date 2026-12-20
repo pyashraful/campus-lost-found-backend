@@ -244,3 +244,49 @@ def test_notifications_require_authentication(api_client) -> None:
     assert api_client.get(f"{API}/notifications").status_code == 401
     assert api_client.patch(f"{API}/notifications/1/read").status_code == 401
     assert api_client.post(f"{API}/notifications/read-all").status_code == 401
+
+
+def test_found_notice_reaches_the_owner_of_a_lost_report(
+    api_client, reference_ids
+) -> None:
+    owner = make_user(api_client, "Loser")
+    finder = make_user(api_client, "Spotter")
+    created = api_client.post(
+        f"{API}/reports",
+        headers=owner,
+        json={
+            "type": "LOST",
+            "title": "Blue umbrella",
+            "description": "Left in the lecture hall",
+            "category_id": reference_ids[0],
+            "location_id": reference_ids[1],
+            "event_date": date.today().isoformat(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    report_id = created.json()["id"]
+    url = f"{API}/reports/{report_id}/found-notice"
+
+    # Owners cannot notify themselves; empty messages are rejected.
+    assert api_client.post(url, headers=owner, json={"message": "x"}).status_code == 422
+    assert api_client.post(url, headers=finder, json={"message": ""}).status_code == 422
+
+    sent = api_client.post(url, headers=finder, json={"message": "At the front desk"})
+    assert sent.status_code == 204, sent.text
+    items = inbox(api_client, owner)["items"]
+    assert items[0]["type"] == "ITEM_FOUND_NOTICE"
+    assert "Blue umbrella" in items[0]["message"]
+    assert "At the front desk" in items[0]["message"]
+    assert items[0]["related_report_id"] == report_id
+
+
+def test_found_notice_is_refused_on_found_reports(api_client, reference_ids) -> None:
+    finder = make_user(api_client, "Finder")
+    other = make_user(api_client, "Other")
+    report_id = make_found_report(api_client, finder, reference_ids)
+    response = api_client.post(
+        f"{API}/reports/{report_id}/found-notice",
+        headers=other,
+        json={"message": "I have it"},
+    )
+    assert response.status_code == 422

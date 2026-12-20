@@ -7,8 +7,10 @@ from sqlalchemy.orm import Session
 from app.api.v1.reports.models import ItemReport, ReportStatus, ReportType
 from app.api.v1.reports.schemas import (
     ClaimCreate,
+    ClaimDetail,
     ClaimResponse,
     ClaimReview,
+    FoundNoticeCreate,
     HandoverRequest,
     ReportCreate,
     ReportListResponse,
@@ -21,24 +23,26 @@ from app.api.v1.reports.services import (
     attach_image,
     create_claim,
     create_report,
+    flag_report,
     get_claim,
     get_report_for_user,
     handover_report,
     list_reports,
     review_claim,
+    send_found_notice,
     transition_report_status,
     update_report,
 )
 from app.api.v1.users.models import User
 from app.core.config import settings
-from app.core.errors import ForbiddenError, ValidationAppError
+from app.core.errors import ForbiddenError, UnauthorizedError, ValidationAppError
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user, get_optional_current_user
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
-def report_payload(report: ItemReport) -> dict:
+def report_payload(report: ItemReport, viewer_id: int | None = None) -> dict:
     return {
         "id": report.id,
         "type": report.type,
@@ -51,11 +55,12 @@ def report_payload(report: ItemReport) -> dict:
         "image_url": f"/media/{report.image_key}" if report.image_key else None,
         "created_at": report.created_at,
         "reporter_display_name": report.reporter.name,
+        "is_mine": viewer_id is not None and report.reporter_id == viewer_id,
     }
 
 
-def owner_payload(report: ItemReport) -> dict:
-    payload = report_payload(report)
+def owner_payload(report: ItemReport, viewer_id: int | None = None) -> dict:
+    payload = report_payload(report, viewer_id)
     payload.update(
         {
             "moderation_status": report.moderation_status,
@@ -72,7 +77,7 @@ def create(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    return owner_payload(create_report(db, current_user, request))
+    return owner_payload(create_report(db, current_user, request), current_user.id)
 
 
 @router.get("", response_model=ReportListResponse)
@@ -82,10 +87,14 @@ def list_all(
     location_id: int | None = None,
     report_status: ReportStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
+    mine: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if mine and current_user is None:
+        raise UnauthorizedError("Authentication required")
     reports, total = list_reports(
         db,
         report_type=report_type,
@@ -95,9 +104,13 @@ def list_all(
         query=q,
         page=page,
         page_size=page_size,
+        reporter_id=current_user.id if mine and current_user else None,
     )
     return {
-        "items": [report_payload(report) for report in reports],
+        "items": [
+            report_payload(report, current_user.id if current_user else None)
+            for report in reports
+        ],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -116,7 +129,10 @@ def get_one(
         "MODERATOR",
         "ADMIN",
     }
-    return owner_payload(report) if is_owner or is_staff else report_payload(report)
+    viewer_id = current_user.id if current_user else None
+    if is_owner or is_staff:
+        return owner_payload(report, viewer_id)
+    return report_payload(report, viewer_id)
 
 
 @router.patch("/{report_id}", response_model=ReportOwner)
@@ -127,7 +143,9 @@ def update(
     db: Session = Depends(get_db),
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
-    return owner_payload(update_report(db, report, current_user, request))
+    return owner_payload(
+        update_report(db, report, current_user, request), current_user.id
+    )
 
 
 @router.patch("/{report_id}/status", response_model=ReportOwner)
@@ -139,7 +157,33 @@ def change_status(
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
     return owner_payload(
-        transition_report_status(db, report, current_user, request.status)
+        transition_report_status(db, report, current_user, request.status),
+        current_user.id,
+    )
+
+
+@router.post("/{report_id}/flag", status_code=status.HTTP_204_NO_CONTENT)
+def flag(
+    report_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    flag_report(db, get_report_for_user(db, report_id, current_user), current_user)
+
+
+@router.post("/{report_id}/found-notice", status_code=status.HTTP_204_NO_CONTENT)
+def found_notice(
+    report_id: int,
+    request: FoundNoticeCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """Let a finder tell the owner of a LOST report that they have the item."""
+    send_found_notice(
+        db,
+        get_report_for_user(db, report_id, current_user),
+        current_user,
+        request.message,
     )
 
 
@@ -185,7 +229,7 @@ def upload_image(
     if report.image_key:
         old_image = upload_dir / Path(report.image_key).name
         old_image.unlink(missing_ok=True)
-    return owner_payload(attach_image(db, report, image_key))
+    return owner_payload(attach_image(db, report, image_key), current_user.id)
 
 
 @router.post(
@@ -203,7 +247,7 @@ def claim_report(
     return create_claim(db, report, current_user, request)
 
 
-@router.get("/{report_id}/claims", response_model=list[ClaimResponse])
+@router.get("/{report_id}/claims", response_model=list[ClaimDetail])
 def list_claims(
     report_id: int,
     current_user: User = Depends(get_current_user),
@@ -215,7 +259,13 @@ def list_claims(
         "ADMIN",
     }:
         raise ForbiddenError("Only the report owner or staff can view claims")
-    return list(report.claims)
+    return [
+        {
+            **ClaimResponse.model_validate(claim).model_dump(),
+            "claimant_name": claim.claimant.name,
+        }
+        for claim in report.claims
+    ]
 
 
 @router.patch("/claims/{claim_id}", response_model=ClaimResponse)
@@ -236,4 +286,6 @@ def handover(
     db: Session = Depends(get_db),
 ) -> dict:
     report = get_report_for_user(db, report_id, current_user)
-    return owner_payload(handover_report(db, report, current_user, request))
+    return owner_payload(
+        handover_report(db, report, current_user, request), current_user.id
+    )

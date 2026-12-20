@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,7 +23,9 @@ class ReportCreate(BaseModel):
     @field_validator("event_date")
     @classmethod
     def event_date_not_future(cls, value: date) -> date:
-        if value > date.today():
+        # One day of slack: a client ahead of the server's clock (timezone)
+        # can legitimately send "today" as tomorrow's date here.
+        if value > date.today() + timedelta(days=1):
             raise ValueError("event_date cannot be in the future")
         return value
 
@@ -52,6 +54,12 @@ class ClaimCreate(BaseModel):
     evidence_text: str = Field(min_length=1, max_length=5000)
 
 
+class FoundNoticeCreate(BaseModel):
+    """A finder's note to the owner of a LOST report (where to meet, contact)."""
+
+    message: str = Field(min_length=1, max_length=300)
+
+
 class ClaimReview(BaseModel):
     status: ClaimStatus
     review_note: str | None = Field(default=None, max_length=5000)
@@ -76,6 +84,12 @@ class ClaimResponse(BaseModel):
     reviewed_at: datetime | None
     review_note: str | None
     created_at: datetime
+
+
+class ClaimDetail(ClaimResponse):
+    """A claim as the report owner or staff sees it, with who filed it."""
+
+    claimant_name: str
 
 
 class HandoverRequest(BaseModel):
@@ -110,9 +124,17 @@ class ReportPublic(BaseModel):
     image_url: str | None = None
     created_at: datetime
     reporter_display_name: str
+    # True when the signed-in viewer posted this report (never exposes ids).
+    is_mine: bool = False
 
 
 class ReportOwner(ReportPublic):
     moderation_status: ModerationStatus
     custody_type: CustodyType | None
     claim_count: int
+
+
+class MyClaimResponse(ClaimResponse):
+    """A claim the signed-in user filed, with the report it was filed on."""
+
+    report: ReportPublic

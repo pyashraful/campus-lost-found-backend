@@ -7,6 +7,7 @@ from app.api.v1.notifications.services import (
     notify_claim_approved,
     notify_claim_rejected,
     notify_claim_submitted,
+    notify_item_found,
     notify_report_resolved,
 )
 from app.api.v1.reports.models import (
@@ -102,8 +103,13 @@ def list_reports(
     query: str | None,
     page: int,
     page_size: int,
+    reporter_id: int | None = None,
 ) -> tuple[list[ItemReport], int]:
-    filters = [ItemReport.moderation_status != ModerationStatus.HIDDEN]
+    if reporter_id is not None:
+        # "My reports": the owner still sees their own hidden reports.
+        filters = [ItemReport.reporter_id == reporter_id]
+    else:
+        filters = [ItemReport.moderation_status != ModerationStatus.HIDDEN]
     if report_type is not None:
         filters.append(ItemReport.type == report_type)
     if category_id is not None:
@@ -112,6 +118,10 @@ def list_reports(
         filters.append(ItemReport.location_id == location_id)
     if status is not None:
         filters.append(ItemReport.status == status)
+    elif reporter_id is None:
+        # CLOSED means the owner/staff took the report down; keep it out of the
+        # public feed unless it is asked for explicitly.
+        filters.append(ItemReport.status != ReportStatus.CLOSED)
     if query:
         search = f"%{query.strip()}%"
         filters.append(
@@ -176,6 +186,32 @@ def transition_report_status(
     return report
 
 
+def flag_report(db: Session, report: ItemReport, user: User) -> ItemReport:
+    if report.reporter_id == user.id:
+        raise ValidationAppError("You cannot report your own report")
+    if report.moderation_status == ModerationStatus.APPROVED:
+        # Staff already reviewed and cleared it; do not re-queue it.
+        return report
+    if report.moderation_status != ModerationStatus.HIDDEN:
+        report.moderation_status = ModerationStatus.FLAGGED
+        db.commit()
+        db.refresh(report)
+    return report
+
+
+def send_found_notice(
+    db: Session, report: ItemReport, finder: User, message: str
+) -> None:
+    if report.type != ReportType.LOST:
+        raise ValidationAppError("Only lost reports can receive a found notice")
+    if report.reporter_id == finder.id:
+        raise ValidationAppError("You cannot send a found notice on your own report")
+    if report.status in {ReportStatus.RESOLVED, ReportStatus.CLOSED}:
+        raise ValidationAppError("This report is no longer open")
+    notify_item_found(db, report, finder, message)
+    db.commit()
+
+
 def create_claim(
     db: Session, report: ItemReport, claimant: User, request: ClaimCreate
 ) -> Claim:
@@ -201,6 +237,31 @@ def create_claim(
     )
     db.add(claim)
     notify_claim_submitted(db, report)
+    db.commit()
+    db.refresh(claim)
+    return claim
+
+
+def list_my_claims(db: Session, user: User) -> list[Claim]:
+    return list(
+        db.scalars(
+            select(Claim)
+            .where(
+                Claim.claimant_id == user.id,
+                Claim.status != ClaimStatus.WITHDRAWN,
+            )
+            .order_by(Claim.created_at.desc())
+        )
+    )
+
+
+def withdraw_claim(db: Session, claim: Claim, user: User) -> Claim:
+    if claim.claimant_id != user.id:
+        # Do not reveal that someone else's claim exists.
+        raise NotFoundError("Claim not found")
+    if claim.status != ClaimStatus.PENDING:
+        raise ValidationAppError("Only pending claims can be withdrawn")
+    claim.status = ClaimStatus.WITHDRAWN
     db.commit()
     db.refresh(claim)
     return claim
@@ -253,11 +314,11 @@ def review_claim(
             )
         )
         report.status = ReportStatus.MATCHED
-        notify_claim_approved(db, report, claim.claimant_id)
+        notify_claim_approved(db, report, claim.claimant_id, request.review_note)
         for claimant_id in auto_rejected_claimant_ids:
             notify_claim_rejected(db, report, claimant_id)
     else:
-        notify_claim_rejected(db, report, claim.claimant_id)
+        notify_claim_rejected(db, report, claim.claimant_id, request.review_note)
     db.commit()
     db.refresh(claim)
     return claim
