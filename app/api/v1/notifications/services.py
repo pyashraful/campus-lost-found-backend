@@ -52,6 +52,17 @@ def notify_claim_submitted(db: Session, report: ItemReport) -> None:
     )
 
 
+def notify_item_found(
+    db: Session, report: ItemReport, finder: User, message: str
+) -> None:
+    """Tell the owner of a LOST report that someone says they found it."""
+    text = (
+        f"{finder.name} says they found your lost item {_title(report)}. "
+        f"Message: {message.strip()}"
+    )
+    notify(db, report.reporter_id, NotificationType.ITEM_FOUND_NOTICE, text, report.id)
+
+
 def notify_claim_approved(
     db: Session, report: ItemReport, claimant_id: int, note: str | None = None
 ) -> None:

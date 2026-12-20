@@ -54,6 +54,12 @@ class ClaimCreate(BaseModel):
     evidence_text: str = Field(min_length=1, max_length=5000)
 
 
+class FoundNoticeCreate(BaseModel):
+    """A finder's note to the owner of a LOST report (where to meet, contact)."""
+
+    message: str = Field(min_length=1, max_length=300)
+
+
 class ClaimReview(BaseModel):
     status: ClaimStatus
     review_note: str | None = Field(default=None, max_length=5000)

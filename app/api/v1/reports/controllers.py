@@ -10,6 +10,7 @@ from app.api.v1.reports.schemas import (
     ClaimDetail,
     ClaimResponse,
     ClaimReview,
+    FoundNoticeCreate,
     HandoverRequest,
     ReportCreate,
     ReportListResponse,
@@ -28,6 +29,7 @@ from app.api.v1.reports.services import (
     handover_report,
     list_reports,
     review_claim,
+    send_found_notice,
     transition_report_status,
     update_report,
 )
@@ -167,6 +169,22 @@ def flag(
     db: Session = Depends(get_db),
 ) -> None:
     flag_report(db, get_report_for_user(db, report_id, current_user), current_user)
+
+
+@router.post("/{report_id}/found-notice", status_code=status.HTTP_204_NO_CONTENT)
+def found_notice(
+    report_id: int,
+    request: FoundNoticeCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """Let a finder tell the owner of a LOST report that they have the item."""
+    send_found_notice(
+        db,
+        get_report_for_user(db, report_id, current_user),
+        current_user,
+        request.message,
+    )
 
 
 @router.post("/{report_id}/image", response_model=ReportOwner)

@@ -7,6 +7,7 @@ from app.api.v1.notifications.services import (
     notify_claim_approved,
     notify_claim_rejected,
     notify_claim_submitted,
+    notify_item_found,
     notify_report_resolved,
 )
 from app.api.v1.reports.models import (
@@ -196,6 +197,19 @@ def flag_report(db: Session, report: ItemReport, user: User) -> ItemReport:
         db.commit()
         db.refresh(report)
     return report
+
+
+def send_found_notice(
+    db: Session, report: ItemReport, finder: User, message: str
+) -> None:
+    if report.type != ReportType.LOST:
+        raise ValidationAppError("Only lost reports can receive a found notice")
+    if report.reporter_id == finder.id:
+        raise ValidationAppError("You cannot send a found notice on your own report")
+    if report.status in {ReportStatus.RESOLVED, ReportStatus.CLOSED}:
+        raise ValidationAppError("This report is no longer open")
+    notify_item_found(db, report, finder, message)
+    db.commit()
 
 
 def create_claim(

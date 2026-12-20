@@ -9,6 +9,7 @@ class NotificationType(StrEnum):
     CLAIM_APPROVED = "CLAIM_APPROVED"
     CLAIM_REJECTED = "CLAIM_REJECTED"
     REPORT_RESOLVED = "REPORT_RESOLVED"
+    ITEM_FOUND_NOTICE = "ITEM_FOUND_NOTICE"
 
 
 class NotificationResponse(BaseModel):
